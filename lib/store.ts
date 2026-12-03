@@ -1,7 +1,7 @@
 import { Redis } from "@upstash/redis";
 import { promises as fs } from "fs";
 import path from "path";
-import type { Entry } from "./types";
+import type { Change, Entry } from "./types";
 
 const KEY = "paanda:entries";
 
@@ -10,19 +10,19 @@ const token = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TO
 const redis = url && token ? new Redis({ url, token }) : null;
 
 // Local development fallback: a JSON file.
-const FILE = path.join(process.cwd(), ".data", "entries.json");
+const FILE = process.env.PAANDA_DATA_FILE || path.join(process.cwd(), ".data", "entries.json");
 
 async function readFile(): Promise<Record<string, Entry>> {
   try {
-    return JSON.parse(await fs.readFile(FILE, "utf8"));
+    return JSON.parse(await fs.readFile(/*turbopackIgnore: true*/ FILE, "utf8"));
   } catch {
     return {};
   }
 }
 
 async function writeFile(all: Record<string, Entry>) {
-  await fs.mkdir(path.dirname(FILE), { recursive: true });
-  await fs.writeFile(FILE, JSON.stringify(all, null, 2));
+  await fs.mkdir(/*turbopackIgnore: true*/ path.dirname(FILE), { recursive: true });
+  await fs.writeFile(/*turbopackIgnore: true*/ FILE, JSON.stringify(all, null, 2));
 }
 
 export async function listEntries(from?: string, to?: string): Promise<Entry[]> {
@@ -62,4 +62,66 @@ export async function deleteEntry(id: string) {
     delete all[id];
     await writeFile(all);
   }
+}
+
+// ---------- change log (for undo) ----------
+const LOG = "paanda:changes";
+type Mem = { changes: Change[]; kv: Map<string, { v: unknown; exp: number }> };
+const mem: Mem = ((globalThis as unknown as { __paanda?: Mem }).__paanda ??= { changes: [], kv: new Map() });
+
+export async function logChange(c: Change) {
+  if (redis) {
+    await redis.lpush(LOG, c);
+    await redis.ltrim(LOG, 0, 199);
+  } else {
+    mem.changes.unshift(c);
+    mem.changes.length = Math.min(mem.changes.length, 200);
+  }
+}
+
+export async function recentChanges(n = 50): Promise<Change[]> {
+  if (redis) return (await redis.lrange<Change>(LOG, 0, n - 1)) ?? [];
+  return mem.changes.slice(0, n);
+}
+
+export async function markUndone(id: string) {
+  if (redis) {
+    const list = (await redis.lrange<Change>(LOG, 0, 199)) ?? [];
+    const i = list.findIndex((c) => c.id === id);
+    if (i >= 0) await redis.lset(LOG, i, { ...list[i], undone: true });
+  } else {
+    const c = mem.changes.find((c) => c.id === id);
+    if (c) c.undone = true;
+  }
+}
+
+// ---------- short-lived values (drafts, rate limits) ----------
+export async function kvSet(key: string, value: unknown, ttlSec: number) {
+  if (redis) await redis.set(`paanda:${key}`, value, { ex: ttlSec });
+  else mem.kv.set(key, { v: value, exp: Date.now() + ttlSec * 1000 });
+}
+
+export async function kvGet<T>(key: string): Promise<T | null> {
+  if (redis) return (await redis.get<T>(`paanda:${key}`)) ?? null;
+  const hit = mem.kv.get(key);
+  if (!hit || hit.exp < Date.now()) return null;
+  return hit.v as T;
+}
+
+export async function kvDel(key: string) {
+  if (redis) await redis.del(`paanda:${key}`);
+  else mem.kv.delete(key);
+}
+
+/** Fixed-window counter. Returns true if this hit is within the limit. */
+export async function rateLimit(key: string, limit: number, windowSec: number): Promise<boolean> {
+  const k = `rl:${key}:${Math.floor(Date.now() / 1000 / windowSec)}`;
+  if (redis) {
+    const n = await redis.incr(`paanda:${k}`);
+    if (n === 1) await redis.expire(`paanda:${k}`, windowSec);
+    return n <= limit;
+  }
+  const cur = (await kvGet<number>(k)) ?? 0;
+  await kvSet(k, cur + 1, windowSec);
+  return cur + 1 <= limit;
 }

@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { randomUUID } from "crypto";
 import { requireAuth } from "@/lib/auth";
-import { listEntries, saveEntries } from "@/lib/store";
+import { listEntries } from "@/lib/store";
+import { addEntries } from "@/lib/calendar";
 import { isDate, isSlot, type Entry, type Source } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -42,6 +43,6 @@ export async function POST(req: Request) {
     });
   }
   if (entries.length === 0) return NextResponse.json({ error: "Nothing to save" }, { status: 400 });
-  await saveEntries(entries);
+  await addEntries(entries, who);
   return NextResponse.json({ entries });
 }

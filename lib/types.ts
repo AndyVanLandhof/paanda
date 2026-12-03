@@ -1,7 +1,7 @@
 export const SLOTS = ["morning", "afternoon", "evening"] as const;
 export type Slot = (typeof SLOTS)[number];
 
-export type Source = "typed" | "voice" | "photo";
+export type Source = "typed" | "voice" | "photo" | "assistant";
 
 export interface Entry {
   id: string;
@@ -9,6 +9,12 @@ export interface Entry {
   slot: Slot;
   text: string;
   time: string | null; // "HH:MM" if a time was given
+  end?: string | null; // "HH:MM" end time, if known
+  allDay?: boolean;
+  /** Who it's for. Missing or empty = both of us. */
+  people?: string[];
+  location?: string | null;
+  notes?: string | null;
   source: Source;
   who: string | null;
   createdAt: string;
@@ -32,3 +38,15 @@ export const isSlot = (s: unknown): s is Slot =>
 
 export const normalise = (s: string) =>
   s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+/** A saved change, so it can be undone ("undo that"). */
+export interface Change {
+  id: string;
+  at: string;
+  by: string | null;
+  kind: "add" | "update" | "delete" | "undo";
+  entryId: string;
+  before: Entry | null;
+  after: Entry | null;
+  undone?: boolean;
+}

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireAuth } from "@/lib/auth";
-import { deleteEntry, getEntry, saveEntries } from "@/lib/store";
+import { getEntry } from "@/lib/store";
+import { removeEntry, updateEntry } from "@/lib/calendar";
 import { isDate, isSlot } from "@/lib/types";
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -16,15 +17,15 @@ export async function PATCH(req: Request, { params }: Ctx) {
   if (isSlot(body.slot)) entry.slot = body.slot;
   if (typeof body.text === "string" && body.text.trim()) entry.text = body.text.trim().slice(0, 500);
   if (body.time === null || (typeof body.time === "string" && /^\d{2}:\d{2}$/.test(body.time))) entry.time = body.time;
-  entry.updatedAt = new Date().toISOString();
-  await saveEntries([entry]);
+  if (body.end === null || (typeof body.end === "string" && /^\d{2}:\d{2}$/.test(body.end))) entry.end = body.end;
+  await updateEntry(entry, typeof body.who === "string" ? body.who : null);
   return NextResponse.json({ entry });
 }
 
-export async function DELETE(_req: Request, { params }: Ctx) {
+export async function DELETE(req: Request, { params }: Ctx) {
   const denied = await requireAuth();
   if (denied) return denied;
   const { id } = await params;
-  await deleteEntry(id);
+  await removeEntry(id, new URL(req.url).searchParams.get("who"));
   return NextResponse.json({ ok: true });
 }

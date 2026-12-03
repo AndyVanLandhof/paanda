@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { SLOTS, normalise, type Draft, type Entry, type Slot, type Source } from "@/lib/types";
+import { VoiceAssistant } from "./VoiceAssistant";
 
 // ---------- date helpers (always the phone's local time) ----------
 const iso = (d: Date) =>
@@ -71,6 +72,10 @@ export default function Home() {
   const [entries, setEntries] = useState<Entry[]>([]);
   const [authed, setAuthed] = useState<boolean | null>(null);
   const [who, setWho] = useState<string>("");
+  const [people, setPeople] = useState<string[]>([]);
+  const [voiceAvailable, setVoiceAvailable] = useState(false);
+  const [talk, setTalk] = useState(true);
+  const [settings, setSettings] = useState(false);
   const [text, setText] = useState("");
   const [source, setSource] = useState<Source>("typed");
   const [busy, setBusy] = useState<string | null>(null);
@@ -84,6 +89,7 @@ export default function Home() {
 
   useEffect(() => {
     setWho(localStorage.getItem("paanda:who") ?? "");
+    setTalk(localStorage.getItem("paanda:talk") !== "off");
     setSpeechOk(typeof window !== "undefined" && ("SpeechRecognition" in window || "webkitSpeechRecognition" in window));
   }, []);
 
@@ -92,7 +98,17 @@ export default function Home() {
     try {
       const { entries } = await api<{ entries: Entry[] }>("/api/entries");
       setEntries(entries);
-      setAuthed(true);
+      setAuthed((was) => {
+        if (!was) {
+          api<{ people: string[]; voice: boolean }>("/api/config")
+            .then((c) => {
+              setPeople(c.people);
+              setVoiceAvailable(c.voice);
+            })
+            .catch(() => undefined);
+        }
+        return true;
+      });
     } catch (e) {
       if (e instanceof Unauthorised) setAuthed(false);
     }
@@ -257,6 +273,7 @@ export default function Home() {
           <span className={`todaytag ${isToday ? "" : "away"}`}>{isToday ? "Today" : "Tap for today"}</span>
         </button>
         <button className="arrow" aria-label="Next day" onClick={() => setDay(addDays(day, 1))}>›</button>
+        <button className="gear" aria-label="Settings" onClick={() => setSettings(true)}>⚙︎</button>
       </header>
 
       <section className="slots">
@@ -369,7 +386,41 @@ export default function Home() {
         </div>
       )}
 
-      {authed && !who && <WhoAreYou onPick={(n) => { localStorage.setItem("paanda:who", n); setWho(n); }} />}
+      {authed && !who && <WhoAreYou people={people} onPick={(n) => { localStorage.setItem("paanda:who", n); setWho(n); }} />}
+
+      {authed && who && voiceAvailable && talk && !busy && (
+        <VoiceAssistant who={who} people={people} onChanged={refresh} />
+      )}
+
+      {settings && (
+        <div className="backdrop" onClick={() => setSettings(false)}>
+          <div className="sheet" onClick={(e) => e.stopPropagation()}>
+            <h3>Settings</h3>
+            {voiceAvailable && (
+              <label className="switch-row">
+                <span>
+                  Talk to the calendar
+                  <span className="muted small"> Listens while the app is open. Nothing is recorded.</span>
+                </span>
+                <input
+                  type="checkbox"
+                  role="switch"
+                  checked={talk}
+                  onChange={(e) => {
+                    setTalk(e.target.checked);
+                    localStorage.setItem("paanda:talk", e.target.checked ? "on" : "off");
+                  }}
+                />
+              </label>
+            )}
+            <p className="muted small">This phone belongs to {who && who !== "–" ? who : "nobody yet"}.</p>
+            <div className="actions">
+              <button className="secondary" onClick={() => { localStorage.removeItem("paanda:who"); setWho(""); setSettings(false); }}>Change name</button>
+              <button onClick={() => setSettings(false)}>Done</button>
+            </div>
+          </div>
+        </div>
+      )}
     </main>
   );
 }
@@ -402,8 +453,23 @@ function Login({ onDone }: { onDone: () => void }) {
   );
 }
 
-function WhoAreYou({ onPick }: { onPick: (name: string) => void }) {
+function WhoAreYou({ people, onPick }: { people: string[]; onPick: (name: string) => void }) {
   const [name, setName] = useState("");
+  if (people.length === 2) {
+    return (
+      <div className="backdrop">
+        <div className="sheet">
+          <h3>Whose phone is this?</h3>
+          <p className="muted">So the calendar knows who “me” is.</p>
+          <div className="actions" style={{ justifyContent: "stretch" }}>
+            {people.map((p) => (
+              <button key={p} style={{ flex: 1 }} onClick={() => onPick(p)}>{p}</button>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="backdrop">
       <div className="sheet">
