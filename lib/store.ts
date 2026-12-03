@@ -5,8 +5,10 @@ import type { Change, Entry } from "./types";
 
 const KEY = "paanda:entries";
 
-const url = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
-const token = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
+// Vercel's Upstash integration names these KV_REST_API_*, with the custom prefix if one was set (STORAGE_*).
+const env = process.env;
+const url = env.KV_REST_API_URL || env.STORAGE_KV_REST_API_URL || env.UPSTASH_REDIS_REST_URL;
+const token = env.KV_REST_API_TOKEN || env.STORAGE_KV_REST_API_TOKEN || env.UPSTASH_REDIS_REST_TOKEN;
 const redis = url && token ? new Redis({ url, token }) : null;
 
 // Local development fallback: a JSON file.

@@ -19,7 +19,7 @@ The app is a Next.js site deployed on Vercel. You "install" it on each phone fro
 
 1. **Claude API key**: sign in at <https://platform.claude.com>, create an API key, and add some credit. Reading a calendar photo costs a few cents; typed entries cost a fraction of a cent.
 2. **Deploy to Vercel**: import this GitHub repo at <https://vercel.com/new>.
-3. **Storage**: in the Vercel project, open **Storage → Marketplace → Upstash (Redis)**, create a free database and connect it to the project. That sets `KV_REST_API_URL` and `KV_REST_API_TOKEN` automatically.
+3. **Storage**: in the Vercel project, open **Storage → Marketplace → Upstash (Redis)**, create a free database and connect it to the project. That sets `KV_REST_API_URL` and `KV_REST_API_TOKEN` automatically (or `STORAGE_KV_REST_API_URL` / `STORAGE_KV_REST_API_TOKEN` with the `STORAGE` prefix; either works).
 4. **Environment variables** (Project → Settings → Environment Variables):
    - `ANTHROPIC_API_KEY`: your key from step 1
    - `APP_PASSCODE`: any passcode the two of you will remember
