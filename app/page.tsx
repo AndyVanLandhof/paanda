@@ -18,7 +18,23 @@ const addDays = (s: string, n: number) => {
 };
 const weekday = (s: string) => fromIso(s).toLocaleDateString(undefined, { weekday: "long" });
 const longDate = (s: string) => fromIso(s).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" });
+const addMonths = (s: string, n: number) => {
+  const d = fromIso(s);
+  const target = new Date(d.getFullYear(), d.getMonth() + n, 1);
+  const last = new Date(target.getFullYear(), target.getMonth() + 1, 0).getDate();
+  target.setDate(Math.min(d.getDate(), last));
+  return iso(target);
+};
+/** Weeks run Monday to Sunday (the same as "this week" when you talk to the calendar). */
+const mondayOf = (s: string) => addDays(s, -((fromIso(s).getDay() + 6) % 7));
+const monthKey = (s: string) => s.slice(0, 7);
+const dayMonth = (s: string) => fromIso(s).toLocaleDateString(undefined, { day: "numeric", month: "short" });
 const shortDate = (s: string) => fromIso(s).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
+
+type View = "day" | "week" | "month";
+const SLOT_ORDER: Record<Slot, number> = { morning: 0, afternoon: 1, evening: 2 };
+const byTime = (a: Entry, b: Entry) =>
+  SLOT_ORDER[a.slot] - SLOT_ORDER[b.slot] || (a.time ?? "99").localeCompare(b.time ?? "99");
 
 const SLOT_LABEL: Record<Slot, string> = { morning: "Morning", afternoon: "Afternoon", evening: "Evening" };
 
@@ -69,6 +85,7 @@ type Recognition = {
 export default function Home() {
   const [today, setToday] = useState(() => iso(new Date()));
   const [day, setDay] = useState(today);
+  const [view, setView] = useState<View>("day");
   const [entries, setEntries] = useState<Entry[]>([]);
   const [authed, setAuthed] = useState<boolean | null>(null);
   const [who, setWho] = useState<string>("");
@@ -90,6 +107,8 @@ export default function Home() {
   useEffect(() => {
     setWho(localStorage.getItem("paanda:who") ?? "");
     setTalk(localStorage.getItem("paanda:talk") !== "off");
+    const v = localStorage.getItem("paanda:view");
+    if (v === "week" || v === "month") setView(v);
     setSpeechOk(typeof window !== "undefined" && ("SpeechRecognition" in window || "webkitSpeechRecognition" in window));
   }, []);
 
@@ -137,6 +156,24 @@ export default function Home() {
   }, [refresh]);
 
   const dayEntries = useMemo(() => entries.filter((e) => e.date === day), [entries, day]);
+  const byDate = useMemo(() => {
+    const m = new Map<string, Entry[]>();
+    for (const e of entries) m.set(e.date, [...(m.get(e.date) ?? []), e]);
+    for (const list of m.values()) list.sort(byTime);
+    return m;
+  }, [entries]);
+
+  const showView = (v: View) => {
+    setView(v);
+    localStorage.setItem("paanda:view", v);
+  };
+  /** Back or forward by a day, a week or a month, whichever is showing. */
+  const step = (n: number) =>
+    setDay((d) => (view === "month" ? addMonths(d, n) : addDays(d, view === "week" ? 7 * n : n)));
+  const openDay = (d: string) => {
+    setDay(d);
+    showView("day");
+  };
 
   const handle = (e: unknown) => {
     if (e instanceof Unauthorised) setAuthed(false);
@@ -253,6 +290,8 @@ export default function Home() {
   if (authed === false) return <Login onDone={refresh} />;
 
   const isToday = day === today;
+  const thisWeek = mondayOf(day) === mondayOf(today);
+  const thisMonth = monthKey(day) === monthKey(today);
 
   return (
     <main
@@ -261,22 +300,49 @@ export default function Home() {
       onTouchEnd={(e) => {
         if (touchX.current === null || sheet) return;
         const dx = e.changedTouches[0].clientX - touchX.current;
-        if (Math.abs(dx) > 70) setDay((d) => addDays(d, dx < 0 ? 1 : -1));
+        if (Math.abs(dx) > 70) step(dx < 0 ? 1 : -1);
         touchX.current = null;
       }}
     >
       <header className="dayhead">
-        <button className="arrow" aria-label="Previous day" onClick={() => setDay(addDays(day, -1))}>‹</button>
-        <button className="daytitle" onClick={() => setDay(today)} title="Back to today">
-          <span className="weekday">{weekday(day)}</span>
-          <span className="date">{longDate(day)}</span>
-          <span className={`todaytag ${isToday ? "" : "away"}`}>{isToday ? "Today" : "Tap for today"}</span>
+        <button className="arrow" aria-label={`Previous ${view}`} onClick={() => step(-1)}>‹</button>
+        <button className={`viewbtn ${view === "week" ? "on" : ""}`} aria-pressed={view === "week"} onClick={() => showView(view === "week" ? "day" : "week")}>
+          Week
         </button>
-        <button className="arrow" aria-label="Next day" onClick={() => setDay(addDays(day, 1))}>›</button>
+        <button className="daytitle" onClick={() => setDay(today)} title="Back to today">
+          {view === "day" && (
+            <>
+              <span className="weekday">{weekday(day)}</span>
+              <span className="date">{longDate(day)}</span>
+              <span className={`todaytag ${isToday ? "" : "away"}`}>{isToday ? "Today" : "Tap for today"}</span>
+            </>
+          )}
+          {view === "week" && (
+            <>
+              <span className="weekday range">{dayMonth(mondayOf(day))} – {dayMonth(addDays(mondayOf(day), 6))}</span>
+              <span className="date">{fromIso(addDays(mondayOf(day), 6)).getFullYear()}</span>
+              <span className={`todaytag ${thisWeek ? "" : "away"}`}>{thisWeek ? "This week" : "Tap for this week"}</span>
+            </>
+          )}
+          {view === "month" && (
+            <>
+              <span className="weekday">{fromIso(day).toLocaleDateString(undefined, { month: "long" })}</span>
+              <span className="date">{fromIso(day).getFullYear()}</span>
+              <span className={`todaytag ${thisMonth ? "" : "away"}`}>{thisMonth ? "This month" : "Tap for this month"}</span>
+            </>
+          )}
+        </button>
+        <button className={`viewbtn ${view === "month" ? "on" : ""}`} aria-pressed={view === "month"} onClick={() => showView(view === "month" ? "day" : "month")}>
+          Month
+        </button>
+        <button className="arrow" aria-label={`Next ${view}`} onClick={() => step(1)}>›</button>
         <button className="gear" aria-label="Settings" onClick={() => setSettings(true)}>⚙︎</button>
       </header>
 
-      <section className="slots">
+      {view === "week" && <WeekView start={mondayOf(day)} today={today} byDate={byDate} onOpen={openDay} />}
+      {view === "month" && <MonthView anchor={day} today={today} byDate={byDate} onOpen={openDay} />}
+
+      {view === "day" && <section className="slots">
         {SLOTS.map((slot) => {
           const items = dayEntries.filter((e) => e.slot === slot);
           return (
@@ -301,7 +367,7 @@ export default function Home() {
             </div>
           );
         })}
-      </section>
+      </section>}
 
       {error && (
         <div className="toast" onClick={() => setError(null)}>
@@ -426,6 +492,75 @@ export default function Home() {
 }
 
 // ---------- sub-components ----------
+
+function WeekView({ start, today, byDate, onOpen }: { start: string; today: string; byDate: Map<string, Entry[]>; onOpen: (d: string) => void }) {
+  return (
+    <section className="week">
+      {Array.from({ length: 7 }, (_, i) => addDays(start, i)).map((d) => {
+        const items = byDate.get(d) ?? [];
+        return (
+          <button key={d} className={`weekday-row ${d === today ? "today" : ""}`} onClick={() => onOpen(d)}>
+            <span className="wd">
+              <span>{fromIso(d).toLocaleDateString(undefined, { weekday: "short" })}</span>
+              <b>{fromIso(d).getDate()}</b>
+            </span>
+            {items.length ? (
+              <ul>
+                {items.map((e) => (
+                  <li key={e.id}>
+                    <i className={`pip ${e.slot}`} aria-label={SLOT_LABEL[e.slot]} />
+                    {e.time && <span className="time">{e.time}</span>}
+                    <span className="text">{e.text}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <span className="empty">—</span>
+            )}
+          </button>
+        );
+      })}
+    </section>
+  );
+}
+
+function MonthView({ anchor, today, byDate, onOpen }: { anchor: string; today: string; byDate: Map<string, Entry[]>; onOpen: (d: string) => void }) {
+  const first = `${monthKey(anchor)}-01`;
+  const start = mondayOf(first);
+  const last = addDays(addMonths(first, 1), -1);
+  const weeks = Math.ceil((Math.round((fromIso(last).getTime() - fromIso(start).getTime()) / 86_400_000) + 1) / 7);
+  const days = Array.from({ length: weeks * 7 }, (_, i) => addDays(start, i));
+  const heads = days.slice(0, 7).map((d) => fromIso(d).toLocaleDateString(undefined, { weekday: "narrow" }));
+  return (
+    <section className="month">
+      <div className="month-grid heads">
+        {heads.map((h, i) => (
+          <span key={i}>{h}</span>
+        ))}
+      </div>
+      <div className="month-grid">
+        {days.map((d) => {
+          const items = byDate.get(d) ?? [];
+          const out = monthKey(d) !== monthKey(anchor);
+          return (
+            <button
+              key={d}
+              className={`mday ${out ? "out" : ""} ${d === today ? "today" : ""}`}
+              onClick={() => onOpen(d)}
+              aria-label={`${longDate(d)}: ${items.length ? items.map((e) => e.text).join(", ") : "nothing on"}`}
+            >
+              <span className="num">{fromIso(d).getDate()}</span>
+              {items.slice(0, 3).map((e) => (
+                <span key={e.id} className={`chip ${e.slot}`}>{e.text}</span>
+              ))}
+              {items.length > 3 && <span className="more">+{items.length - 3}</span>}
+            </button>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
 
 function Login({ onDone }: { onDone: () => void }) {
   const [code, setCode] = useState("");
